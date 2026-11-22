@@ -15,6 +15,7 @@ export type Subscription = {
   url: string | null;
   memo: string | null;
   active: boolean;
+  source: "auto" | "manual"; // auto なら「サブスクリプション」カテゴリの支出から自動で登録されたもの
   created_at: string;
 };
 

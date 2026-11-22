@@ -9,7 +9,6 @@ import {
   Pencil,
   Play,
   Plus,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -39,8 +38,6 @@ type Row = { id: string; store: string; amount: number; used_at: string; categor
 const FETCH_MONTHS = 13;
 // 直近の請求日の何日前までの決済を「今回分」とみなすか（カードの通知が請求日より少し早いことがある）
 const PAID_GRACE_DAYS = 3;
-// 候補として提案する条件: 「サブスクリプション」カテゴリの同じ店名が、何か月以上あるか
-const SUGGEST_MIN_MONTHS = 2;
 
 const fmtMD = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
 const fmtISO = (iso: string) => fmtMD(new Date(iso));
@@ -102,7 +99,6 @@ export default function SubscriptionTab({ categoryNames }: Props) {
   const [form, setForm] = useState<FormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [recording, setRecording] = useState<string | null>(null);
 
   const today = useMemo(() => new Date(), []);
@@ -156,27 +152,9 @@ export default function SubscriptionTab({ categoryNames }: Props) {
   const yearlyTotal = active.reduce((sum, s) => sum + yearlyEquivalent(s), 0);
   const upcoming = active[0];
 
-  // 未登録の候補: 「サブスクリプション」カテゴリで、同じ店名が複数の月にある履歴
-  const suggestions = useMemo(() => {
-    const byStore = new Map<string, { months: Set<string>; latest: Row }>();
-    for (const r of rows) {
-      if (r.category !== DEFAULT_SUB_CATEGORY || r.amount <= 0) continue;
-      if (subs.some((s) => matchesKeyword(s.keyword, r.store))) continue;
-      const d = new Date(r.used_at);
-      const cur = byStore.get(r.store) ?? { months: new Set<string>(), latest: r };
-      cur.months.add(`${d.getFullYear()}-${d.getMonth()}`);
-      if (r.used_at > cur.latest.used_at) cur.latest = r;
-      byStore.set(r.store, cur);
-    }
-    return [...byStore.entries()]
-      .filter(([store, v]) => v.months.size >= SUGGEST_MIN_MONTHS && !dismissed.has(store))
-      .map(([store, v]) => ({ store, months: v.months.size, latest: v.latest }))
-      .sort((a, b) => b.months - a.months);
-  }, [rows, subs, dismissed]);
-
-  const openNew = (preset?: Partial<FormState>) => {
+  const openNew = () => {
     setFormError(null);
-    setForm({ ...emptyForm(defaultCategory, pickSubColor(subs.map((s) => s.color)), today), ...preset });
+    setForm(emptyForm(defaultCategory, pickSubColor(subs.map((s) => s.color)), today));
   };
 
   const openEdit = (s: Subscription) => {
@@ -235,7 +213,11 @@ export default function SubscriptionTab({ categoryNames }: Props) {
   };
 
   const remove = async (s: Subscription) => {
-    if (!confirm(`「${s.name}」を削除しますか？\n履歴の支出は消えません。`)) return;
+    const note =
+      s.source === "auto"
+        ? "\n「サブスクリプション」カテゴリの支出が今後もあれば、また自動で登録されます。止めたいだけなら一時停止を使ってください。"
+        : "\n履歴の支出は消えません。";
+    if (!confirm(`「${s.name}」を削除しますか？${note}`)) return;
     const { error } = await supabase.from("subscriptions").delete().eq("id", s.id);
     if (error) return setError(error.message);
     setSubs((prev) => prev.filter((x) => x.id !== s.id));
@@ -444,51 +426,10 @@ export default function SubscriptionTab({ categoryNames }: Props) {
         </button>
       )}
 
-      {/* 候補 */}
-      {suggestions.length > 0 && (
-        <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-emerald-800">
-            <Sparkles size={16} /> 登録されていない定期支出
-          </h2>
-          <p className="mt-1 text-xs text-emerald-700">
-            「{DEFAULT_SUB_CATEGORY}」カテゴリの履歴で、{SUGGEST_MIN_MONTHS} か月以上ある店名です。タップすると入力欄に埋めます。
-          </p>
-          <ul className="mt-2 space-y-1.5">
-            {suggestions.map((sg) => (
-              <li key={sg.store} className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    openNew({
-                      name: sg.store,
-                      keyword: sg.store,
-                      amount: String(sg.latest.amount),
-                      billingDay: new Date(sg.latest.used_at).getDate(),
-                    })
-                  }
-                  className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-left text-sm shadow-sm active:bg-emerald-100"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium">{sg.store}</span>
-                    <span className="block text-xs text-slate-400">
-                      {sg.months}か月 ・ 最終 {fmtISO(sg.latest.used_at)}
-                    </span>
-                  </span>
-                  <span className="shrink-0 font-semibold">{yen(sg.latest.amount)}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDismissed((prev) => new Set(prev).add(sg.store))}
-                  aria-label="この候補を隠す"
-                  className="shrink-0 p-1 text-emerald-700/60"
-                >
-                  <X size={16} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <p className="px-1 text-xs text-slate-400">
+        「{DEFAULT_SUB_CATEGORY}」カテゴリの支出は、店名ごとに自動でここに登録されます（月払い・請求日はその支出の日）。
+        金額や周期が違えば「編集」で直してください。それ以外のサブスクは「サブスクを追加」で登録します。
+      </p>
 
       {/* 一覧 */}
       {active.length === 0 && paused.length === 0 ? (
@@ -531,6 +472,9 @@ export default function SubscriptionTab({ categoryNames }: Props) {
                       <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold text-slate-500 ring-1 ring-slate-200">
                         {s.cycle === "monthly" ? "月払い" : "年払い"}
                       </span>
+                      {s.source === "auto" && (
+                        <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">自動</span>
+                      )}
                     </span>
                     <span className="mt-0.5 flex items-center gap-1 text-xs text-slate-400">
                       {s.active ? (
