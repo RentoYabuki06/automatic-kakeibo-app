@@ -14,18 +14,13 @@ create table if not exists public.expenses (
 
 create index if not exists expenses_used_at_idx on public.expenses (used_at desc);
 
--- Row Level Security: ログインなしの個人利用向け設定。
--- anon キー（ブラウザに公開される）を知っていれば誰でも閲覧・追加・削除できる。
--- 利用履歴の閲覧は許容する前提。守りたくなったら Supabase Auth を導入し to authenticated に絞る。
+-- Row Level Security: ポリシーを付けるまで、ブラウザからは読み書きできない。
+-- 許可した利用者だけに開く設定は、このファイルの最後にまとめてある。
 -- GAS からの書き込みは service_role キー（RLS をバイパス）を使う。
 alter table public.expenses enable row level security;
 
-create policy "anon select" on public.expenses for select to anon using (true);
-create policy "anon insert" on public.expenses for insert to anon with check (true);
-create policy "anon delete" on public.expenses for delete to anon using (true);
 
--- Data API の「Automatically expose new tables」を OFF にしたプロジェクト向けの明示的な権限付与。
-grant select, insert, delete on public.expenses to anon;
+-- Data API の「Automatically expose new tables」を OFF にしたプロジェクト向けの明示的な権限付与（GAS 用）。
 grant all on public.expenses to service_role;
 
 -- ===== カテゴリ自動分類（migrations/006_categories.sql と同じ内容）=====
@@ -35,19 +30,8 @@ create table if not exists public.category_rules (
 );
 alter table public.category_rules enable row level security;
 
-drop policy if exists "anon select" on public.category_rules;
-create policy "anon select" on public.category_rules for select to anon using (true);
-drop policy if exists "anon insert" on public.category_rules;
-create policy "anon insert" on public.category_rules for insert to anon with check (true);
-drop policy if exists "anon update" on public.category_rules;
-create policy "anon update" on public.category_rules for update to anon using (true) with check (true);
-grant select, insert, update on public.category_rules to anon;
 grant all on public.category_rules to service_role;
 
--- 画面からカテゴリを直せるように update を許可する
-drop policy if exists "anon update" on public.expenses;
-create policy "anon update" on public.expenses for update to anon using (true) with check (true);
-grant update on public.expenses to anon;
 
 -- INSERT 時、category が未指定または '未分類' なら、最も長く一致したキーワードのカテゴリを付ける
 create or replace function public.classify_expense()
@@ -128,11 +112,6 @@ create table if not exists public.categories (
 );
 alter table public.categories enable row level security;
 
-drop policy if exists "anon select" on public.categories;
-create policy "anon select" on public.categories for select to anon using (true);
-drop policy if exists "anon insert" on public.categories;
-create policy "anon insert" on public.categories for insert to anon with check (true);
-grant select, insert on public.categories to anon;
 grant all on public.categories to service_role;
 
 insert into public.categories (name, color, sort_order) values
@@ -191,15 +170,6 @@ create table if not exists public.subscriptions (
 
 alter table public.subscriptions enable row level security;
 
-drop policy if exists "anon select" on public.subscriptions;
-create policy "anon select" on public.subscriptions for select to anon using (true);
-drop policy if exists "anon insert" on public.subscriptions;
-create policy "anon insert" on public.subscriptions for insert to anon with check (true);
-drop policy if exists "anon update" on public.subscriptions;
-create policy "anon update" on public.subscriptions for update to anon using (true) with check (true);
-drop policy if exists "anon delete" on public.subscriptions;
-create policy "anon delete" on public.subscriptions for delete to anon using (true);
-grant select, insert, update, delete on public.subscriptions to anon;
 grant all on public.subscriptions to service_role;
 
 -- ===== サブスクの自動登録（migrations/011_auto_subscriptions.sql と同じ内容）=====
@@ -287,3 +257,60 @@ begin
   end loop;
 end;
 $$;
+
+-- ===== ログイン必須と許可リスト（migrations/012_require_login.sql と同じ内容）=====
+begin;
+
+-- 許可リスト。ポリシーも権限も付けないので、ブラウザからは読み書きできない
+create table if not exists public.allowed_users (
+  user_id uuid primary key references auth.users (id) on delete cascade
+);
+alter table public.allowed_users enable row level security;
+revoke all on public.allowed_users from public, anon, authenticated;
+
+create or replace function public.is_allowed()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.allowed_users where user_id = auth.uid());
+$$;
+revoke all on function public.is_allowed() from public, anon;
+grant execute on function public.is_allowed() to authenticated;
+
+-- 4 つの表の既存ポリシーをすべて外し、許可した利用者だけのポリシーに置き換える
+do $$
+declare
+  t text;
+  p record;
+begin
+  foreach t in array array['expenses', 'category_rules', 'categories', 'subscriptions'] loop
+    for p in select policyname from pg_policies where schemaname = 'public' and tablename = t loop
+      execute format('drop policy %I on public.%I', p.policyname, t);
+    end loop;
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on public.%I from public, anon, authenticated', t);
+    execute format(
+      'create policy "allowed users only" on public.%I for all to authenticated using ((select public.is_allowed())) with check ((select public.is_allowed()))', t);
+  end loop;
+end;
+$$;
+
+-- 画面で使う操作だけを許可する
+grant select, insert, update, delete on public.expenses to authenticated;
+grant select, insert, update on public.category_rules to authenticated;
+grant select, insert on public.categories to authenticated;
+grant select, insert, update, delete on public.subscriptions to authenticated;
+
+revoke all on public.receipt_scans from public, anon, authenticated;
+
+-- トリガー専用の関数を、API から直接呼べないようにする（トリガーの動作は変わらない）
+revoke all on function public.classify_expense() from public, anon, authenticated;
+revoke all on function public.register_subscription() from public, anon, authenticated;
+
+commit;
+
+-- 実行後、自分を許可リストに登録する（メールアドレスはこのファイルに書かない）:
+--   insert into public.allowed_users (user_id) select id from auth.users where email = '自分のメールアドレス';

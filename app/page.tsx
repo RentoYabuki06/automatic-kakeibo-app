@@ -1,5 +1,5 @@
-import ExpenseApp from "@/components/ExpenseApp";
+import AuthGate from "@/components/AuthGate";
 
 export default function Home() {
-  return <ExpenseApp />;
+  return <AuthGate />;
 }

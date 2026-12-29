@@ -65,20 +65,20 @@ Next.js + Supabase + Google Apps Script (+ Gemini API)。
 
 ### その他
 - **PWA**: スマホのホーム画面に追加すると、アプリのように使える。
-- **ログインなし**: 個人利用の前提で、ログインは設けていない（上の注意を参照）。
+- **ログイン**: メールアドレスとパスワードでログインする。許可リストに登録した人だけがデータを見られる。一度ログインすれば、その端末では次回から自動で入る。
 
 ## 使う前に必ず読むこと
 
-> **このアプリにはログインがありません。** 自分でデプロイした Vercel の URL を知っている人は、誰でも支出（金額・店名・日付）を閲覧・追加・編集・削除できます。
-> - **URL を SNS・ブログ・スクリーンショットなどに載せないでください。**
-> - 他人に見られて困る場合は使わないでください。
-> - 自分用の Supabase・Vercel を各自で用意する前提です。他人のデータと混ぜないでください。
+> **データを見られるのは、許可リスト（`allowed_users`）に登録した人だけです。** ログインしていない人や、登録していない人は読み書きできません。
+> - 許可リストに登録した人どうしは、同じデータを共有します。人ごとには分かれません。
+> - secret key（`sb_secret_…`）はこの制限を受けません。絶対に公開しないでください。
+> - 自分用の Supabase・Vercel を各自で用意する前提です。
 
 ## セットアップ
 
 必須は 1・2・4、任意は 3 と「レシート読み取り」です。この順に進めます。
 
-1. **Supabase（必須）**: プロジェクトを作り、SQL Editor で `schema.sql` を実行。Project URL と publishable key（`sb_publishable_…`）を控える。
+1. **Supabase（必須）**: プロジェクトを作り、SQL Editor で `schema.sql` を実行。続けて Authentication → Users の「Add user」で自分のメールアドレスとパスワードを登録し（「Auto Confirm User」をオン）、SQL Editor で `insert into public.allowed_users (user_id) select id from auth.users where email = '自分のメールアドレス';` を実行。Authentication → Sign In / Providers の「Allow new users to sign up」はオフにする。Project URL と publishable key（`sb_publishable_…`）を控える。
 2. **Vercel（必須）**: この GitHub リポジトリ（Fork でも可）を Import し、環境変数 `NEXT_PUBLIC_SUPABASE_URL` と `NEXT_PUBLIC_SUPABASE_ANON_KEY`（publishable key）を設定してデプロイ。
 3. **GAS（任意・三井住友カード / 三井住友銀行専用）**: 三井住友カードの利用通知（送信元 `statement@vpass.ne.jp`）と、三井住友銀行の口座出金・口座引き落とし事前通知（送信元 `SMBC_service@dn.smbc.co.jp`）を自動取り込みする。**ほかの金融機関のメールには対応していない**。使わなければ手入力だけで動く。`gas/Code.gs` を貼り、スクリプト プロパティに `SUPABASE_URL` と `SUPABASE_SERVICE_ROLE_KEY`（secret key `sb_secret_…`）を登録。`setupTrigger()` を一度実行。
 4. **スマホ**: Vercel の URL を Safari で開き、共有メニューから「ホーム画面に追加」。
@@ -102,7 +102,7 @@ secret key（`sb_secret_…`）と Gemini の API キーは、GitHub やブラ�
 
 ## すでに使っている人が機能を追加するとき
 
-`schema.sql` は新規セットアップ用の完成形です。すでに動いている Supabase には、未適用の `migrations/NNN_*.sql` を番号順に SQL Editor で実行してください。サブスクタブは `migrations/010_subscriptions.sql` と `migrations/011_auto_subscriptions.sql` が必要です。
+`schema.sql` は新規セットアップ用の完成形です。すでに動いている Supabase には、未適用の `migrations/NNN_*.sql` を番号順に SQL Editor で実行してください。ログインには `migrations/012_require_login.sql` が必要です（実行後、上の手順で利用者の登録と許可リストへの追加を行う）。サブスクタブは `migrations/010_subscriptions.sql` と `migrations/011_auto_subscriptions.sql` が必要です。
 無料枠では、送った内容が Google の製品改善に使われる。レシートの写真が外部に送られることを理解したうえで使うこと。
 
 ローカル開発は `.env.local.example` を `.env.local` にコピーして `npm run dev`。

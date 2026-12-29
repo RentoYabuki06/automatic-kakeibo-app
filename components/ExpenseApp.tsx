@@ -46,7 +46,7 @@ const toUsedAt = (dateStr: string, timeStr: string | null) => {
 
 const monthStart = (d: Date, offset = 0) => new Date(d.getFullYear(), d.getMonth() + offset, 1);
 
-export default function ExpenseApp() {
+export default function ExpenseApp({ onSignOut }: { onSignOut: () => void }) {
   const [month, setMonth] = useState(() => monthStart(new Date()));
   const [tab, setTab] = useState<Tab>("history");
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -538,6 +538,11 @@ export default function ExpenseApp() {
           </>
         )}
       </div>
+      <footer className="p-4 pt-0 text-center">
+        <button onClick={onSignOut} className="px-4 py-3 text-xs text-slate-400 active:text-slate-600">
+          ログアウト
+        </button>
+      </footer>
     </main>
   );
 }
